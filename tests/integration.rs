@@ -44,6 +44,39 @@ fn build_synthetic_pdf() -> Vec<u8> {
     out
 }
 
+/// PDF con cajas de página para la regresión de "objeto mal formateado":
+/// la página 3 trae CropBox/TrimBox/BleedBox explícitos (página completa) y
+/// la página 4 hereda CropBox del nodo /Pages. Al recortar, esas cajas deben
+/// quedar alineadas con la caja de recorte (el nuevo MediaBox); si conservaran
+/// el valor de la página original superarían al MediaBox y Acrobat las rechaza.
+fn build_synthetic_pdf_con_cajas() -> Vec<u8> {
+    let objs: Vec<Vec<u8>> = vec![
+        b"1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n".to_vec(),
+        b"2 0 obj\n<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 200 100]/CropBox[0 0 200 100]/Resources<<>>>>\nendobj\n".to_vec(),
+        b"3 0 obj\n<</Type/Page/Parent 2 0 R/Contents 5 0 R/MediaBox[0 0 200 100]/CropBox[0 0 200 100]/TrimBox[0 0 200 100]/BleedBox[0 0 200 100]>>\nendobj\n".to_vec(),
+        b"4 0 obj\n<</Type/Page/Parent 2 0 R/Contents 6 0 R/MediaBox[0 0 200 100]>>\nendobj\n".to_vec(),
+        b"5 0 obj\n<</Length 5>>\nstream\nHELLO\nendstream\nendobj\n".to_vec(),
+        b"6 0 obj\n<</Length 5>>\nstream\nWORLD\nendstream\nendobj\n".to_vec(),
+    ];
+
+    let mut out = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
+    let mut offsets = Vec::new();
+    for obj in &objs {
+        offsets.push(out.len() as u64);
+        out.extend_from_slice(obj);
+    }
+    let xref_off = out.len();
+    out.extend_from_slice(b"xref\n0 7\n");
+    out.extend_from_slice(b"0000000000 65535 f \n");
+    for off in &offsets {
+        out.extend_from_slice(format!("{:010} 00000 n \n", off).as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<</Size 7/Root 1 0 R>>\nstartxref\n{}\n%%EOF\n", xref_off).as_bytes(),
+    );
+    out
+}
+
 fn write_tmp(name: &str, data: &[u8]) -> PathBuf {
     let p = std::env::temp_dir().join(format!("cortar_pdf_test_{}", name));
     fs::write(&p, data).unwrap();
@@ -170,6 +203,101 @@ fn sintetico_corte_alto_con_solapamiento() {
     for (a, b) in inf.iter().zip([0.0, 0.0, 200.0, 78.35].iter()) {
         assert!((a - b).abs() < 1e-6, "inferior {:?} != [0, 0, 200, 78.35]", inf);
     }
+
+    let _ = fs::remove_file(&src);
+    let _ = fs::remove_file(&out);
+}
+
+#[test]
+fn sintetico_corte_alinea_cropbox_trimbox_bleedbox() {
+    let src = write_tmp("synthetic_cajas.pdf", &build_synthetic_pdf_con_cajas());
+    let out = std::env::temp_dir().join("cortar_pdf_test_cajas_out.pdf");
+    let _ = fs::remove_file(&out);
+
+    // 2 páginas de 200x100 -> corte ancho sin solapamiento -> 4 mitades 100x100
+    pdf::cut_pdf(&src, &out, CutMode::Ancho, 0.0, |_, _| {}).unwrap();
+
+    let (_, dicts) = output_pages(&out);
+    assert_eq!(dicts.len(), 4);
+    let esperadas = [
+        [0.0, 0.0, 100.0, 100.0],   // mitad izquierda (página 3)
+        [100.0, 0.0, 200.0, 100.0], // mitad derecha  (página 3)
+        [0.0, 0.0, 100.0, 100.0],   // mitad izquierda (página 4)
+        [100.0, 0.0, 200.0, 100.0], // mitad derecha  (página 4)
+    ];
+    for (i, dict) in dicts.iter().enumerate() {
+        // MediaBox = caja de recorte
+        let mb = parse_nums(&get_key(dict, b"MediaBox").expect("MediaBox"));
+        for (a, b) in mb.iter().zip(esperadas[i].iter()) {
+            assert!((a - b).abs() < 1e-6, "página {}: MediaBox {:?}", i, mb);
+        }
+        // CropBox presente (explícito en 3, heredado en 4) y alineado al recorte
+        let cb = get_key(dict, b"CropBox").unwrap_or_else(|| panic!("página {}: falta CropBox", i));
+        let cbn = parse_nums(&cb);
+        for (a, b) in cbn.iter().zip(esperadas[i].iter()) {
+            assert!(
+                (a - b).abs() < 1e-6,
+                "página {}: CropBox {:?} debe igualar la caja de recorte {:?}, no la página original",
+                i,
+                cbn,
+                esperadas[i]
+            );
+        }
+        // TrimBox/BleedBox (solo la origen 3 los trae): si existen, alineados
+        let cajas: [&[u8]; 2] = [b"TrimBox", b"BleedBox"];
+        for caja in cajas {
+            if let Some(v) = get_key(dict, caja) {
+                let n = parse_nums(&v);
+                for (a, b) in n.iter().zip(esperadas[i].iter()) {
+                    assert!(
+                        (a - b).abs() < 1e-6,
+                        "página {}: {} {:?} debe alinearse a la caja de recorte",
+                        i,
+                        String::from_utf8_lossy(caja),
+                        n
+                    );
+                }
+            }
+        }
+    }
+    // El parser estricto (lopdf) debe cargar la salida sin error
+    let doc = lopdf::Document::load(&out);
+    assert!(doc.is_ok(), "lopdf no carga la salida: {:?}", doc.err());
+
+    let _ = fs::remove_file(&src);
+    let _ = fs::remove_file(&out);
+}
+
+/// Regresión del error 109 de Acrobat: tras copiar un objeto verbatim, la
+/// salida debe separarlo del siguiente con un blanco. Si "endobj" queda
+/// pegado al número del objeto siguiente ("endobj3 0 obj"), el tokenizador
+/// lee "endobj3" como una palabra desconocida y Acrobat rechaza el archivo.
+/// Los streams del sintético ("HELLO"/"WORLD") no contienen "endobj", así
+/// que toda ocurrencia en la salida es estructural.
+#[test]
+fn sintetico_corte_sepura_endobj_del_siguiente_objeto() {
+    let src = write_tmp("synthetic_sep.pdf", &build_synthetic_pdf());
+    let out = std::env::temp_dir().join("cortar_pdf_test_sep_out.pdf");
+    let _ = fs::remove_file(&out);
+
+    pdf::cut_pdf(&src, &out, CutMode::Ancho, 0.0, |_, _| {}).unwrap();
+
+    let data = fs::read(&out).unwrap();
+    let mut pegados = 0;
+    for (i, w) in data.windows(6).enumerate() {
+        if w == b"endobj" {
+            if let Some(&c) = data.get(i + 6) {
+                if !c.is_ascii_whitespace() {
+                    pegados += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(
+        pegados, 0,
+        "hay {} 'endobj' pegados al objeto siguiente (falta separador)",
+        pegados
+    );
 
     let _ = fs::remove_file(&src);
     let _ = fs::remove_file(&out);

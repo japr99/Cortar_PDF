@@ -116,6 +116,12 @@ fn build_page_dict(
         } else if k == b"Parent" {
             entries.push((k.clone(), format!("{} 0 R", parent_num).into_bytes()));
             seen_parent = true;
+        } else if es_caja_recorte(k) {
+            // CropBox/TrimBox/BleedBox deben quedar alineados con la caja de
+            // recorte. Si se conservara el valor de la página original,
+            // superaría al MediaBox y Acrobat daría "objeto mal formateado"
+            // al procesar la página (Vista Previa lo perdona).
+            entries.push((k.clone(), box_value(mediabox)));
         } else {
             entries.push((k.clone(), v.clone()));
         }
@@ -130,10 +136,21 @@ fn build_page_dict(
     // (Resources, CropBox, Rotate…): el padre nuevo no las tiene.
     for (k, v) in &page.inherited {
         if !entries.iter().any(|(ek, _)| ek == k) {
-            entries.push((k.clone(), v.clone()));
+            if es_caja_recorte(k) {
+                entries.push((k.clone(), box_value(mediabox)));
+            } else {
+                entries.push((k.clone(), v.clone()));
+            }
         }
     }
     entries
+}
+
+/// Claves de caja que, al recortar, han de quedar alineadas con la caja de
+/// recorte (el nuevo MediaBox). El MediaBox se gestiona aparte; aquí van las
+/// demás (CropBox/TrimBox/BleedBox), que si no superarían al MediaBox.
+fn es_caja_recorte(k: &[u8]) -> bool {
+    matches!(k, b"CropBox" | b"TrimBox" | b"BleedBox")
 }
 
 fn box_value(b: [f64; 4]) -> Vec<u8> {
@@ -199,6 +216,13 @@ fn write_output(
         if let Some(XrefEntry::Offset(off)) = doc.entries.get(num) {
             let start = w.stream_position()?;
             copy_object_verbatim(&mut inp, &mut w, &mut len_reader, doc, *num, *off)?;
+            // Separador obligatorio tras "endobj": la copia verbatim termina
+            // justo en la keyword, y sin separador el número del objeto
+            // siguiente queda pegado ("endobj3 0 obj"). El tokenizador lee
+            // "endobj3" como una sola palabra desconocida (los dígitos no son
+            // separadores) y los lectores estrictos como Acrobat rechazan el
+            // documento ("error 109 / objeto mal formateado").
+            w.write_all(b"\n")?;
             offsets.insert(*num, start);
         }
     }

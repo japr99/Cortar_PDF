@@ -2,8 +2,8 @@
 ;
 ; La version NO se escribe aqui: la inyecta build_instalador.ps1 desde
 ; Cargo.toml (fuente unica de verdad):
-;     iscc /DAppVersion=2.0.0 "/DAppTitle=Cortar PDF 2027 2.0.0" ^
-;          /DOutputName=Cortar_PDF_2027_2.0.0_Win_x64_Installer installer.iss
+;     iscc /DAppVersion=2.1.0 "/DAppTitle=Cortar PDF 2027 2.1.0" ^
+;          /DOutputName=Cortar_PDF_2027_2.1.0_Win_x64_Installer installer.iss
 ;
 ; Requiere "Cortar PDF 2027.exe" en la raiz (build.ps1 / cargo build --release).
 ;

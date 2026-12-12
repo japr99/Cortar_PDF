@@ -1,17 +1,37 @@
-//! UI de Cortar PDF 2027 (egui), replicando la app Flet original:
-//! selección de PDF, tamaño original, solapamiento en mm, radios de modo,
-//! ejecución con contador de páginas y resultado.
+//! UI de Cortar PDF 2027 (egui) — mismo diseño monocromo que ScaleTools:
+//! título grande, secciones con cabeceras grises en MAYÚSCULAS, divisores
+//! finos de 1px, controles de 52px, zona de resultado de altura fija (el
+//! botón «Ejecutar» nunca se mueve) y pie de firma centrado.
 //!
 //! Tema: sigue el modo día/noche del sistema (modificable con el botón
-//! "Tema: …"). El modo día usa una paleta de más contraste que la
+//! "Tema: …"). El modo día usa una paleta monocroma de más contraste que la
 //! standard de egui.
 
 use crate::config::ThemeMode;
 use crate::pdf::{self, CutMode};
-use eframe::egui::{self, Widget};
+use eframe::egui;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Instant;
+
+/// Altura de los controles (botones y campos), igual a ScaleTools.
+const CONTROL_H: f32 = 52.0;
+/// Altura FIJA de la zona de resultado: contador + 3 líneas de 24px
+/// («Proceso finalizado» y «Guardado en: <ruta larga>» pueden ocupar 3
+/// líneas con nombres enormes). El botón «Ejecutar» no se mueve.
+const RESULT_H: f32 = 124.0;
+/// Altura FIJA del bloque de info bajo «Seleccionar PDF» (3 líneas: nombre,
+/// tamaño original y tamaño con solapamiento): cargar o no el PDF no mueve
+/// nada debajo.
+const INFO_H: f32 = 84.0;
+/// Gris de las cabeceras de sección (#8a8a8a de ScaleTools).
+const HEADER_GRAY: egui::Color32 = egui::Color32::from_rgb(0x8a, 0x8a, 0x8a);
+/// Gris del pie de firma (#888888 de ScaleTools).
+const FOOT_GRAY: egui::Color32 = egui::Color32::from_rgb(0x88, 0x88, 0x88);
+/// Color del divisor: 1px gris al 40% (#80808066 de ScaleTools).
+fn divider_color() -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(0x80, 0x80, 0x80, 0x66)
+}
 
 enum UiEvent {
     Progress(usize, usize),
@@ -38,7 +58,42 @@ pub struct CortarPdfApp {
 }
 
 impl CortarPdfApp {
-    pub fn new(_cc: &eframe::CreationContext) -> Self {
+    pub fn new(cc: &eframe::CreationContext) -> Self {
+        // Tipografía y formas, escala de ScaleTools: cuerpo/botones 18px,
+        // pie 12px, esquinas redondeadas 6px.
+        let mut style = cc.egui_ctx.style().as_ref().clone();
+        style.text_styles = vec![
+            (
+                egui::TextStyle::Heading,
+                egui::FontId::new(28.0, egui::FontFamily::Proportional),
+            ),
+            (
+                egui::TextStyle::Body,
+                egui::FontId::new(18.0, egui::FontFamily::Proportional),
+            ),
+            (
+                egui::TextStyle::Button,
+                egui::FontId::new(18.0, egui::FontFamily::Proportional),
+            ),
+            (
+                egui::TextStyle::Monospace,
+                egui::FontId::new(18.0, egui::FontFamily::Monospace),
+            ),
+            (
+                egui::TextStyle::Small,
+                egui::FontId::new(12.0, egui::FontFamily::Proportional),
+            ),
+        ]
+        .into_iter()
+        .collect();
+        style.spacing.item_spacing = egui::vec2(8.0, 5.0);
+        let rounding = egui::Rounding::same(6.0);
+        style.visuals.widgets.inactive.rounding = rounding;
+        style.visuals.widgets.hovered.rounding = rounding;
+        style.visuals.widgets.active.rounding = rounding;
+        style.visuals.widgets.noninteractive.rounding = rounding;
+        cc.egui_ctx.style_mut(|s| *s = style);
+
         Self {
             file_path: None,
             num_pages: 0,
@@ -185,26 +240,45 @@ impl CortarPdfApp {
     }
 }
 
-/// Modo día con más contraste que el default de egui: paneles grises,
-/// área central blanca, controles blancos con borde definido y texto
-/// oscuro fuerte.
+/// Modo día monocromo (idioma visual de ScaleTools): fondo blanco, controles
+/// blancos con borde gris definido y texto oscuro fuerte.
 fn light_visuals() -> egui::Visuals {
     let mut v = egui::Visuals::light();
-    v.panel_fill = egui::Color32::from_gray(228);
-    v.window_fill = egui::Color32::from_gray(248);
-    v.extreme_bg_color = egui::Color32::from_gray(252);
+    v.window_fill = egui::Color32::WHITE;
+    v.extreme_bg_color = egui::Color32::WHITE;
     // Controles (botones, radios, campos): blancos con borde gris definido
     v.widgets.inactive.bg_fill = egui::Color32::WHITE;
-    v.widgets.inactive.weak_bg_fill = egui::Color32::from_gray(240);
+    v.widgets.inactive.weak_bg_fill = egui::Color32::from_gray(248);
     v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0f32, egui::Color32::from_gray(130));
     v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0f32, egui::Color32::from_gray(20));
-    v.widgets.hovered.bg_fill = egui::Color32::from_gray(215);
+    v.widgets.hovered.bg_fill = egui::Color32::from_gray(236);
     v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0f32, egui::Color32::from_gray(70));
     v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0f32, egui::Color32::from_gray(10));
-    v.widgets.active.bg_fill = egui::Color32::from_gray(198);
+    v.widgets.active.bg_fill = egui::Color32::from_gray(222);
     v.widgets.active.bg_stroke = egui::Stroke::new(1.0f32, egui::Color32::from_gray(50));
     v.widgets.active.fg_stroke = egui::Stroke::new(1.0f32, egui::Color32::BLACK);
     v
+}
+
+/// Cabecera de sección: 18px semibold gris #8a8a8a (estilo ScaleTools).
+fn section_header(ui: &mut egui::Ui, text: &str) {
+    ui.add(egui::Label::new(
+        egui::RichText::new(text.to_uppercase())
+            .size(18.0)
+            .strong()
+            .color(HEADER_GRAY),
+    ));
+}
+
+/// Divisor de sección: línea 1px gris al 40% con 2px de aire a cada lado
+/// (equivalente a los `Rectangle` de `app.slint` de ScaleTools).
+fn divider(ui: &mut egui::Ui) {
+    ui.add_space(8.0);
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter()
+        .hline(rect.x_range(), rect.center().y, egui::Stroke::new(1.0_f32, divider_color()));
+    ui.add_space(8.0);
 }
 
 impl eframe::App for CortarPdfApp {
@@ -248,91 +322,122 @@ impl eframe::App for CortarPdfApp {
             }
         }
 
-        // Panel superior: conmutador de tema (a la derecha)
-        egui::TopBottomPanel::top("top_panel").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(self.theme_mode.label()).clicked() {
-                        self.theme_mode = self.theme_mode.next();
-                    }
-                });
-            });
-        });
-
-        // Panel inferior: firma abajo a la izquierda y versión abajo a la
-        // derecha.
-        egui::TopBottomPanel::bottom("bottom_panel").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("JAPR - 2027").small());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new("v2.0").small());
-                });
-            });
-        });
-
-        // Contenido central (fondo blanco en modo día, como el original)
+        // Contenido: una sola columna (mismo esquema que `app.slint` de
+        // ScaleTools: título, secciones con divisores, aire flexible antes
+        // de la acción y pie centrado).
         let central_fill = if dark {
             egui::Visuals::dark().panel_fill
         } else {
-            egui::Color32::from_gray(250)
+            egui::Color32::WHITE
         };
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::central_panel(&ctx.style())
                     .fill(central_fill)
-                    .inner_margin(12.0),
+                    .inner_margin(16.0),
             )
             .show(ctx, |ui| {
-                // Columna única centrada (OJO: nada de horizontal_centered,
-                // que reserva TODA la altura restante y rompe el espaciado).
+                // Columna única: los widgets directos se centran en X.
                 ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                    ui.add_space(6.0);
+                    // Conmutador de tema: pequeño y discreto, arriba a la
+                    // derecha (fuera del idioma visual, solo funcionalidad).
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let label = self.theme_mode.label();
+                            // Chip con el estilo normal de botón (borde y
+                            // relleno) para que se reconozca como botón.
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new(label)
+                                            .size(12.0)
+                                            .color(FOOT_GRAY),
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                self.theme_mode = self.theme_mode.next();
+                            }
+                        });
+                    });
 
-                    if ui.button("Seleccionar PDF").clicked() {
+                    // ── Título ─────────────────────────────────────
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(
+                        egui::RichText::new("Cortar PDF").size(28.0).strong(),
+                    ));
+                    ui.add_space(10.0); // aire antes de la primera línea
+                    divider(ui);
+
+                    // ── Archivo ────────────────────────────────────
+                    section_header(ui, "Archivo");
+                    let w = ui.available_width();
+                    if ui
+                        .add_sized([w, CONTROL_H], egui::Button::new("Seleccionar PDF"))
+                        .clicked()
+                    {
                         self.pick_pdf();
                     }
-                    ui.add_space(8.0);
-
-                    // Archivo cargado (centrado, con wrap)
+                    // Bloque de info con altura FIJA (3 líneas reservadas):
+                    // nombre del archivo, tamaño original y tamaño con
+                    // solapamiento.
                     let archivo = self.archivo_label.clone();
-                    ui.add(egui::Label::new(egui::RichText::new(archivo).strong()).wrap());
-
-                    // Sizes: solo si hay datos (evita huecos fantasma)
-                    if !self.file_size_label.is_empty() {
-                        ui.add_space(4.0);
-                        ui.label(&self.file_size_label);
-                    }
+                    let file_size = self.file_size_label.clone();
                     let tamano = self.tamano_con_solapamiento();
-                    if !tamano.is_empty() {
-                        ui.add_space(4.0);
-                        ui.label(&tamano);
-                    }
-                    ui.add_space(12.0);
-
-                    // Campo de solapamiento (máximo 2 caracteres, como el original)
-                    ui.label("Solapamiento en mm");
-                    let mut overlap = self.overlap_input.clone();
-                    let resp = egui::TextEdit::singleline(&mut overlap)
-                        .hint_text("Ingrese valor en mm")
-                        .desired_width(150.0)
-                        .ui(ui);
-                    if resp.changed() {
-                        // max_length=2 de Flet
-                        if overlap.chars().count() > 2 {
-                            overlap = overlap.chars().take(2).collect();
+                    let frame = egui::Frame::none().show(ui, |ui| {
+                        // Archivo cargado (centrado, con wrap)
+                        ui.add(egui::Label::new(egui::RichText::new(&archivo).strong()).wrap());
+                        // Tamaños: solo si hay datos (evita huecos fantasma)
+                        if !file_size.is_empty() {
+                            ui.label(&file_size);
                         }
-                        self.overlap_input = overlap;
+                        if !tamano.is_empty() {
+                            ui.label(&tamano);
+                        }
+                    });
+                    let used = frame.response.rect.height();
+                    if used < INFO_H {
+                        ui.add_space(INFO_H - used);
                     }
-                    ui.add_space(12.0);
 
-                    // Radios de modo de corte, centrados.
-                    // egui 0.29 NO centra las filas ui.horizontal dentro de
-                    // una columna top_down(Align::Center) (se pegan a la
-                    // izquierda; solo los widgets directos se centran). La
-                    // fila horizontal sin scope sí se encoge a su contenido,
-                    // así que medimos el ancho de ambos botones (mismo texto
-                    // y estilo que usa RadioButton) y añadimos relleno
-                    // simétrico: el contenido queda centrado.
+                    divider(ui);
+
+                    // ── Solapamiento ───────────────────────────────
+                    section_header(ui, "Solapamiento");
+                    // Campo más estrecho que la ventana, centrado debajo de
+                    // la cabecera (relleno simétrico; sin horizontal_centered).
+                    let field_w = 240.0_f32.min(ui.available_width());
+                    let pad = ((ui.available_width() - field_w) / 2.0).max(0.0);
+                    let mut overlap = self.overlap_input.clone();
+                    ui.horizontal(|ui| {
+                        ui.add_space(pad);
+                        // Valor y hint centrados verticalmente dentro de los
+                        // 52px (margen superior ≈ (52 - alto de línea)/2).
+                        let resp = ui.add_sized(
+                            [field_w, CONTROL_H],
+                            egui::TextEdit::singleline(&mut overlap)
+                                .hint_text("Ingrese valor en mm")
+                                .margin(egui::Margin::symmetric(8.0, 14.0)),
+                        );
+                        ui.add_space(pad);
+                        if resp.changed() {
+                            // max_length=2 de Flet
+                            if overlap.chars().count() > 2 {
+                                overlap = overlap.chars().take(2).collect();
+                            }
+                            self.overlap_input = overlap;
+                        }
+                    });
+
+                    // ── Modo de corte ──────────────────────────────
+                    ui.add_space(8.0);
+                    section_header(ui, "Modo de corte");
+                    // Radios 18px (estilo Button) centrados como bloque.
+                    // OJO: NO usar ui.horizontal_centered: en egui 0.29 se
+                    // come toda la altura restante y deja el resto del
+                    // contenido (RESULTADO, Ejecutar, pie) fuera de pantalla.
+                    // Se mide el ancho de ambos radios y se añade relleno
+                    // simétrico dentro de una fila horizontal normal.
                     let sp = ui.spacing();
                     let icon_extra = sp.icon_width + sp.icon_spacing;
                     let gal_a = egui::WidgetText::from("Cortar a lo ancho")
@@ -341,7 +446,7 @@ impl eframe::App for CortarPdfApp {
                         .into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button);
                     let w_a = (icon_extra + gal_a.size().x).max(sp.interact_size.x);
                     let w_b = (icon_extra + gal_b.size().x).max(sp.interact_size.x);
-                    let gap = 16.0;
+                    let gap = 24.0;
                     let row_w = w_a + gap + w_b;
                     let pad = ((ui.available_width() - row_w) / 2.0).max(0.0);
                     ui.horizontal(|ui| {
@@ -351,47 +456,51 @@ impl eframe::App for CortarPdfApp {
                         ui.radio_value(&mut self.cortar_ancho, false, "Cortar a lo alto");
                         ui.add_space(pad);
                     });
-                    ui.add_space(12.0);
 
-                    let ejecutar =
-                        ui.add_enabled(!self.processing, egui::Button::new("Ejecutar"));
-                    if ejecutar.clicked() {
-                        self.ejecutar();
+                    divider(ui);
+
+                    // ── Resultado ──────────────────────────────────
+                    // Altura FIJA: el área siempre ocupa 88 px (aunque esté
+                    // vacía); así el botón «Ejecutar» no se mueve al procesar.
+                    section_header(ui, "Resultado");
+                    let proceso = self.proceso_label.clone();
+                    let es_error = proceso.starts_with("Error");
+                    let frame = egui::Frame::none().show(ui, |ui| {
+                        ui.label(&self.contador_label);
+                        if !proceso.is_empty() {
+                            ui.add_space(4.0);
+                            // Errores a 18 px (caben siempre); resultados a 24 px.
+                            let size = if es_error { 18.0 } else { 24.0 };
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&proceso).size(size)).wrap(),
+                            );
+                        }
+                    });
+                    let used_h = frame.response.rect.height();
+                    if used_h < RESULT_H {
+                        ui.add_space(RESULT_H - used_h);
                     }
-                    ui.add_space(4.0);
 
-                    ui.label(&self.contador_label);
+                    // Aire antes de la acción (reparte lo que sobre). Se
+                    // reserva el alto del botón «Ejecutar» + el pie para que
+                    // el pie nunca quede recortado por la ventana.
+                    let reserve = CONTROL_H + 25.0;
+                    let aire = (ui.available_size().y - reserve).max(0.0);
+                    ui.add_space(aire);
 
-                    // Resultado: tarjeta con la ruta COMPLETA (wrap, sin
-                    // truncar). Solo cuando hay mensaje, para no ocupar espacio.
-                    // Tarjeta de resultado: ancho fijo medido (galley con
-                    // wrap) + relleno simétrico. El Frame de egui dentro de
-                    // la columna centrada se desplazaba 12 px (margen del
-                    // panel) y desalineaba los márgenes izq/der.
-                    if !self.proceso_label.is_empty() {
-                        ui.add_space(4.0);
-                        let proceso = self.proceso_label.clone();
-                        let avail = ui.available_width();
-                        let gal = egui::WidgetText::from(proceso.as_str()).into_galley(
-                            ui,
-                            Some(egui::TextWrapMode::Wrap),
-                            (avail - 48.0).min(640.0),
-                            egui::TextStyle::Body,
-                        );
-                        let card_inner_w = gal.size().x;
-                        let card_w = card_inner_w + 18.0; // inner margin 8*2 + stroke
-                        let pad = ((avail - card_w) / 2.0).max(0.0);
-                        ui.horizontal(|ui| {
-                            ui.add_space(pad);
-                            egui::Frame::group(ui.style())
-                                .inner_margin(egui::Margin::same(8.0))
-                                .show(ui, |ui| {
-                                    ui.set_width(card_inner_w);
-                                    ui.add(egui::Label::new(egui::RichText::new(&proceso)).wrap());
-                                });
-                            ui.add_space(pad);
-                        });
-                    }
+                    // ── Acción y pie ───────────────────────────────
+                    // Deshabilitado (visual y por interacción) mientras procesa.
+                    ui.add_enabled_ui(!self.processing, |ui| {
+                        let resp = ui.add_sized([w, CONTROL_H], egui::Button::new("Ejecutar"));
+                        if resp.clicked() {
+                            self.ejecutar();
+                        }
+                    });
+                    ui.add(egui::Label::new(
+                        egui::RichText::new("JAPR 2027 - Version 2.1")
+                            .size(12.0)
+                            .color(FOOT_GRAY),
+                    ));
                 });
             });
     }

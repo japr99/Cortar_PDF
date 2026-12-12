@@ -147,8 +147,8 @@ docs/
   `/Contents` y todos los objetos se conservan; el `/Pages` raíz nuevo
   reutiliza el número del original (el catálogo se copia intacto).
 - Dependencias: `eframe`/`egui` 0.29 (glow), `rfd`, `flate2`, `dark-light`.
-- Versión: **2.0.0** · pie de la app: `JAPR - 2027` · `v2.0`.
+- Versión: **2.1.0** · pie de la app: `JAPR 2027 - Version 2.1`.
 
 ---
 
-**JAPR - 2027** · v2.0 · Licencia: MIT
+**JAPR - 2027** · v2.1 · Licencia: MIT

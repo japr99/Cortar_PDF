@@ -6,6 +6,11 @@
 //! Tema: sigue el modo día/noche del sistema (modificable con el botón
 //! "Tema: …"). El modo día usa una paleta monocroma de más contraste que la
 //! standard de egui.
+//!
+//! Windows: tipografía y radios más grandes (módulo `font`): en PC el texto
+//! calibrado en macOS queda pequeño para los controles de 52px. En macOS
+//! todos los valores conservan sus originales (la apariencia de Mac no se
+//! toca).
 
 use crate::config::ThemeMode;
 use crate::pdf::{self, CutMode};
@@ -16,14 +21,54 @@ use std::time::Instant;
 
 /// Altura de los controles (botones y campos), igual a ScaleTools.
 const CONTROL_H: f32 = 52.0;
-/// Altura FIJA de la zona de resultado: contador + 3 líneas de 24px
+/// Tipografía y medidas de control SOLO en Windows: el diseño se calibró en
+/// macOS Retina y en PC el texto queda pequeño para los controles de 52px.
+/// En macOS el módulo conserva los valores originales de ScaleTools (la
+/// apariencia de Mac no se toca).
+#[cfg(target_os = "windows")]
+mod font {
+    pub const TITLE: f32 = 32.0;
+    /// Tamaño de letra del cuerpo (botones, campos, checks, info y contador):
+    /// igual al del botón «Tema:» (SMALL) que es el que se ve bien en PC.
+    pub const BODY: f32 = 16.0;
+    pub const SMALL: f32 = 16.0;
+    pub const HEADER: f32 = 22.0;
+    /// Texto de resultado tras procesar (mismo cuerpo que lo demás).
+    pub const RESULT: f32 = 16.0;
+    pub const RESULT_ERR: f32 = 16.0;
+    /// Diámetro del círculo de los radios (egui `spacing.icon_width`).
+    pub const RADIO_ICON: f32 = 18.0;
+    /// Altura FIJA de la zona de resultado (contador + 3 líneas de RESULT).
+    pub const RESULT_H: f32 = 96.0;
+    /// Altura FIJA del bloque de info (3 líneas de BODY).
+    pub const INFO_H: f32 = 76.0;
+    /// Reserva bajo «Ejecutar» para el pie de firma.
+    pub const FOOT_RESERVE: f32 = 30.0;
+    /// Margen vertical del campo de solapamiento para centrar BODY en 52px.
+    pub const FIELD_MARGIN_V: f32 = 14.0;
+}
+#[cfg(not(target_os = "windows"))]
+mod font {
+    pub const TITLE: f32 = 28.0;
+    pub const BODY: f32 = 18.0;
+    pub const SMALL: f32 = 12.0;
+    pub const HEADER: f32 = 18.0;
+    pub const RESULT: f32 = 24.0;
+    pub const RESULT_ERR: f32 = 18.0;
+    pub const RADIO_ICON: f32 = 14.0; // default de egui; no se aplica en Mac
+    pub const RESULT_H: f32 = 124.0;
+    pub const INFO_H: f32 = 84.0;
+    pub const FOOT_RESERVE: f32 = 25.0;
+    pub const FIELD_MARGIN_V: f32 = 14.0;
+}
+/// Altura FIJA de la zona de resultado: contador + 3 líneas
 /// («Proceso finalizado» y «Guardado en: <ruta larga>» pueden ocupar 3
 /// líneas con nombres enormes). El botón «Ejecutar» no se mueve.
-const RESULT_H: f32 = 124.0;
+const RESULT_H: f32 = font::RESULT_H;
 /// Altura FIJA del bloque de info bajo «Seleccionar PDF» (3 líneas: nombre,
 /// tamaño original y tamaño con solapamiento): cargar o no el PDF no mueve
 /// nada debajo.
-const INFO_H: f32 = 84.0;
+const INFO_H: f32 = font::INFO_H;
 /// Gris de las cabeceras de sección (#8a8a8a de ScaleTools).
 const HEADER_GRAY: egui::Color32 = egui::Color32::from_rgb(0x8a, 0x8a, 0x8a);
 /// Gris del pie de firma (#888888 de ScaleTools).
@@ -59,40 +104,49 @@ pub struct CortarPdfApp {
 
 impl CortarPdfApp {
     pub fn new(cc: &eframe::CreationContext) -> Self {
-        // Tipografía y formas, escala de ScaleTools: cuerpo/botones 18px,
-        // pie 12px, esquinas redondeadas 6px.
-        let mut style = cc.egui_ctx.style().as_ref().clone();
-        style.text_styles = vec![
-            (
-                egui::TextStyle::Heading,
-                egui::FontId::new(28.0, egui::FontFamily::Proportional),
-            ),
-            (
-                egui::TextStyle::Body,
-                egui::FontId::new(18.0, egui::FontFamily::Proportional),
-            ),
-            (
-                egui::TextStyle::Button,
-                egui::FontId::new(18.0, egui::FontFamily::Proportional),
-            ),
-            (
-                egui::TextStyle::Monospace,
-                egui::FontId::new(18.0, egui::FontFamily::Monospace),
-            ),
-            (
-                egui::TextStyle::Small,
-                egui::FontId::new(12.0, egui::FontFamily::Proportional),
-            ),
-        ]
-        .into_iter()
-        .collect();
-        style.spacing.item_spacing = egui::vec2(8.0, 5.0);
-        let rounding = egui::Rounding::same(6.0);
-        style.visuals.widgets.inactive.rounding = rounding;
-        style.visuals.widgets.hovered.rounding = rounding;
-        style.visuals.widgets.active.rounding = rounding;
-        style.visuals.widgets.noninteractive.rounding = rounding;
-        cc.egui_ctx.style_mut(|s| *s = style);
+        // Tipografía y formas, escala de ScaleTools (cuerpo/botones 18px y
+        // pie 12px en macOS; en Windows cuerpo 16px = pie, ver `font`),
+        // esquinas redondeadas 6px.
+        // OJO: en egui 0.29 hay un estilo para el tema oscuro y otro para el
+        // claro (`dark_style`/`light_style`); `style_mut` solo tocaba el del
+        // tema activo al arrancar y, al detectar Windows el tema claro, la UI
+        // se quedaba con los tamaños por defecto de egui (letra 14px).
+        // `all_styles_mut` aplica los cambios a AMBOS.
+        cc.egui_ctx.all_styles_mut(|style| {
+            style.text_styles = vec![
+                (
+                    egui::TextStyle::Heading,
+                    egui::FontId::new(font::TITLE, egui::FontFamily::Proportional),
+                ),
+                (
+                    egui::TextStyle::Body,
+                    egui::FontId::new(font::BODY, egui::FontFamily::Proportional),
+                ),
+                (
+                    egui::TextStyle::Button,
+                    egui::FontId::new(font::BODY, egui::FontFamily::Proportional),
+                ),
+                (
+                    egui::TextStyle::Monospace,
+                    egui::FontId::new(font::BODY, egui::FontFamily::Monospace),
+                ),
+                (
+                    egui::TextStyle::Small,
+                    egui::FontId::new(font::SMALL, egui::FontFamily::Proportional),
+                ),
+            ]
+            .into_iter()
+            .collect();
+            style.spacing.item_spacing = egui::vec2(8.0, 5.0);
+            // Diámetro del círculo de los radios (en Mac vale el default de
+            // egui y no cambia nada).
+            style.spacing.icon_width = font::RADIO_ICON;
+            let rounding = egui::Rounding::same(6.0);
+            style.visuals.widgets.inactive.rounding = rounding;
+            style.visuals.widgets.hovered.rounding = rounding;
+            style.visuals.widgets.active.rounding = rounding;
+            style.visuals.widgets.noninteractive.rounding = rounding;
+        });
 
         Self {
             file_path: None,
@@ -260,11 +314,12 @@ fn light_visuals() -> egui::Visuals {
     v
 }
 
-/// Cabecera de sección: 18px semibold gris #8a8a8a (estilo ScaleTools).
+/// Cabecera de sección: semibold gris #8a8a8a (estilo ScaleTools); 18px en
+/// macOS y 22px en Windows (`font::HEADER`).
 fn section_header(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(
         egui::RichText::new(text.to_uppercase())
-            .size(18.0)
+            .size(font::HEADER)
             .strong()
             .color(HEADER_GRAY),
     ));
@@ -350,7 +405,7 @@ impl eframe::App for CortarPdfApp {
                                 .add(
                                     egui::Button::new(
                                         egui::RichText::new(label)
-                                            .size(12.0)
+                                            .size(font::SMALL)
                                             .color(FOOT_GRAY),
                                     ),
                                 )
@@ -364,7 +419,7 @@ impl eframe::App for CortarPdfApp {
                     // ── Título ─────────────────────────────────────
                     ui.add_space(4.0);
                     ui.add(egui::Label::new(
-                        egui::RichText::new("Cortar PDF").size(28.0).strong(),
+                        egui::RichText::new("Cortar PDF").size(font::TITLE).strong(),
                     ));
                     ui.add_space(10.0); // aire antes de la primera línea
                     divider(ui);
@@ -404,40 +459,41 @@ impl eframe::App for CortarPdfApp {
 
                     // ── Solapamiento ───────────────────────────────
                     section_header(ui, "Solapamiento");
-                    // Campo más estrecho que la ventana, centrado debajo de
-                    // la cabecera (relleno simétrico; sin horizontal_centered).
+                    // Campo más estrecho que la ventana: añadido DIRECTO a la
+                    // columna, que lo centra (Align::Center). El truco
+                    // previo de relleno simétrico (`add_space(pad)` dentro
+                    // de un `horizontal`) hacía que egui expandiera el
+                    // `max_rect` de la columna cuando la fila no encajaba
+                    // exacto, desplazando a la derecha todo lo de debajo.
                     let field_w = 240.0_f32.min(ui.available_width());
-                    let pad = ((ui.available_width() - field_w) / 2.0).max(0.0);
                     let mut overlap = self.overlap_input.clone();
-                    ui.horizontal(|ui| {
-                        ui.add_space(pad);
-                        // Valor y hint centrados verticalmente dentro de los
-                        // 52px (margen superior ≈ (52 - alto de línea)/2).
-                        let resp = ui.add_sized(
-                            [field_w, CONTROL_H],
-                            egui::TextEdit::singleline(&mut overlap)
-                                .hint_text("Ingrese valor en mm")
-                                .margin(egui::Margin::symmetric(8.0, 14.0)),
-                        );
-                        ui.add_space(pad);
-                        if resp.changed() {
-                            // max_length=2 de Flet
-                            if overlap.chars().count() > 2 {
-                                overlap = overlap.chars().take(2).collect();
-                            }
-                            self.overlap_input = overlap;
+                    // Valor y hint centrados verticalmente dentro de los 52px
+                    // (margen superior ≈ (52 - alto de línea)/2; por
+                    // plataforma, ver `font::FIELD_MARGIN_V`).
+                    let resp = ui.add_sized(
+                        [field_w, CONTROL_H],
+                        egui::TextEdit::singleline(&mut overlap)
+                            .hint_text("Ingrese valor en mm")
+                            .margin(egui::Margin::symmetric(8.0, font::FIELD_MARGIN_V)),
+                    );
+                    if resp.changed() {
+                        // max_length=2 de Flet
+                        if overlap.chars().count() > 2 {
+                            overlap = overlap.chars().take(2).collect();
                         }
-                    });
+                        self.overlap_input = overlap;
+                    }
 
                     // ── Modo de corte ──────────────────────────────
                     ui.add_space(8.0);
                     section_header(ui, "Modo de corte");
-                    // Radios 18px (estilo Button) centrados como bloque.
+                    // Radios con el estilo Button (texto y círculo según
+                    // `font`) centrados como bloque.
                     // OJO: NO usar ui.horizontal_centered: en egui 0.29 se
                     // come toda la altura restante y deja el resto del
                     // contenido (RESULTADO, Ejecutar, pie) fuera de pantalla.
-                    // Se mide el ancho de ambos radios y se añade relleno
-                    // simétrico dentro de una fila horizontal normal.
+                    // Se mide el ancho de ambos radios y se centra la fila
+                    // con un rect explícito (`allocate_new_ui`).
                     let sp = ui.spacing();
                     let icon_extra = sp.icon_width + sp.icon_spacing;
                     let gal_a = egui::WidgetText::from("Cortar a lo ancho")
@@ -448,14 +504,31 @@ impl eframe::App for CortarPdfApp {
                     let w_b = (icon_extra + gal_b.size().x).max(sp.interact_size.x);
                     let gap = 24.0;
                     let row_w = w_a + gap + w_b;
-                    let pad = ((ui.available_width() - row_w) / 2.0).max(0.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(pad);
-                        ui.radio_value(&mut self.cortar_ancho, true, "Cortar a lo ancho");
-                        ui.add_space(gap);
-                        ui.radio_value(&mut self.cortar_ancho, false, "Cortar a lo alto");
-                        ui.add_space(pad);
-                    });
+                    let row_h = gal_a
+                        .size()
+                        .y
+                        .max(gal_b.size().y)
+                        .max(sp.interact_size.y);
+                    // La fila se centra con un rect explícito (misma idea
+                    // que el Align::Center de la columna): se evita el truco
+                    // de `add_space(pad)` dentro de un `horizontal`, que hacía
+                    // que egui expandiera el `max_rect` y desplazara lo de
+                    // debajo a la derecha.
+                    let area = ui.available_rect_before_wrap();
+                    let row_rect = egui::Rect::from_center_size(
+                        egui::pos2(area.center().x, area.min.y + row_h / 2.0),
+                        egui::vec2(row_w, row_h),
+                    );
+                    ui.allocate_new_ui(
+                        egui::UiBuilder::new()
+                            .max_rect(row_rect)
+                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        |ui| {
+                            ui.radio_value(&mut self.cortar_ancho, true, "Cortar a lo ancho");
+                            ui.add_space(gap);
+                            ui.radio_value(&mut self.cortar_ancho, false, "Cortar a lo alto");
+                        },
+                    );
 
                     divider(ui);
 
@@ -469,8 +542,13 @@ impl eframe::App for CortarPdfApp {
                         ui.label(&self.contador_label);
                         if !proceso.is_empty() {
                             ui.add_space(4.0);
-                            // Errores a 18 px (caben siempre); resultados a 24 px.
-                            let size = if es_error { 18.0 } else { 24.0 };
+                            // Errores algo menores (caben siempre);
+                            // resultados mayores (valores por plataforma).
+                            let size = if es_error {
+                                font::RESULT_ERR
+                            } else {
+                                font::RESULT
+                            };
                             ui.add(
                                 egui::Label::new(egui::RichText::new(&proceso).size(size)).wrap(),
                             );
@@ -484,21 +562,28 @@ impl eframe::App for CortarPdfApp {
                     // Aire antes de la acción (reparte lo que sobre). Se
                     // reserva el alto del botón «Ejecutar» + el pie para que
                     // el pie nunca quede recortado por la ventana.
-                    let reserve = CONTROL_H + 25.0;
+                    let reserve = CONTROL_H + font::FOOT_RESERVE;
                     let aire = (ui.available_size().y - reserve).max(0.0);
                     ui.add_space(aire);
 
                     // ── Acción y pie ───────────────────────────────
-                    // Deshabilitado (visual y por interacción) mientras procesa.
-                    ui.add_enabled_ui(!self.processing, |ui| {
-                        let resp = ui.add_sized([w, CONTROL_H], egui::Button::new("Ejecutar"));
-                        if resp.clicked() {
-                            self.ejecutar();
-                        }
-                    });
+                    // Se añade DIRECTO a la columna (mismo camino que
+                    // «Seleccionar PDF», que sí centraba): `add_enabled_ui`
+                    // creaba un `scope` con una UI hija que no heredaba el
+                    // centrado de la columna y desplazaba el botón ~14px a la
+                    // derecha. Mientras procesa: sin click y texto en gris.
+                    let label_ejecutar = if self.processing {
+                        egui::RichText::new("Ejecutar").color(egui::Color32::GRAY)
+                    } else {
+                        egui::RichText::new("Ejecutar")
+                    };
+                    let resp = ui.add_sized([w, CONTROL_H], egui::Button::new(label_ejecutar));
+                    if !self.processing && resp.clicked() {
+                        self.ejecutar();
+                    }
                     ui.add(egui::Label::new(
                         egui::RichText::new("JAPR 2027 - Version 2.1")
-                            .size(12.0)
+                            .size(font::SMALL)
                             .color(FOOT_GRAY),
                     ));
                 });
